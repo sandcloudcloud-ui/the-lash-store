@@ -1,0 +1,70 @@
+{
+  "name": "CILARÉ · Crear orden y preferencia Mercado Pago",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cilare-crear-orden",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-crear-orden",
+      "name": "Webhook Crear Orden",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// SEGURIDAD: catálogo del lado servidor. El navegador solo manda id + cantidad.\n// Mantén estos precios sincronizados con src/data/products.js (o léelos de una hoja/DB).\nconst CATALOGO = {\n  'ext-clasica-c015': { nombre: 'Bandeja Clásica C 0.15', precio: 420 },\n  'ext-rusa-d007': { nombre: 'Bandeja Volumen Ruso D 0.07', precio: 480 },\n  'ext-mega-l005': { nombre: 'Bandeja Mega Volumen L 0.05', precio: 520 },\n  'adh-ultra': { nombre: 'Adhesivo Ultra', precio: 690 },\n  'adh-sensible': { nombre: 'Adhesivo Piel Sensible', precio: 590 },\n  'pinza-recta': { nombre: 'Pinza Recta Pro', precio: 350 },\n  'pinza-curva': { nombre: 'Pinza Curva Volumen', precio: 380 },\n  'primer': { nombre: 'Primer Proteico', precio: 290 },\n  'removedor': { nombre: 'Removedor en Crema', precio: 320 },\n  'espuma': { nombre: 'Espuma Limpiadora de Pestañas', precio: 260 },\n  'kit-lifting': { nombre: 'Kit Lash Lifting', precio: 1450 },\n  'kit-inicio': { nombre: 'Kit Artista Inicial', precio: 1890 },\n};\n\nconst ENVIO = { costo: 149, gratisDesde: 1500 };\nconst body = $input.first().json.body || $input.first().json;\n\n// Validaciones del lado servidor\nif (!Array.isArray(body.items) || body.items.length === 0) {\n  throw new Error('Orden sin artículos');\n}\nconst email = String(body?.cliente?.email || '');\nif (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email)) {\n  throw new Error('Correo inválido');\n}\nif (!/^\\d{5}$/.test(String(body?.envio?.cp || ''))) {\n  throw new Error('Código postal inválido');\n}\n\n// Recalcular precios desde el catálogo (nunca confiar en el cliente)\nconst items = body.items.map((i) => {\n  const p = CATALOGO[i.id];\n  if (!p) throw new Error(`Producto desconocido: ${i.id}`);\n  const cantidad = Math.min(Math.max(parseInt(i.cantidad, 10) || 1, 1), 20);\n  return {\n    id: i.id,\n    title: p.nombre,\n    quantity: cantidad,\n    unit_price: p.precio,\n    currency_id: 'MXN',\n  };\n});\n\nconst subtotal = items.reduce((s, i) => s + i.unit_price * i.quantity, 0);\nif (subtotal > 0 && subtotal < ENVIO.gratisDesde) {\n  items.push({ id: 'envio', title: 'Envío nacional', quantity: 1, unit_price: ENVIO.costo, currency_id: 'MXN' });\n}\n\nconst orderId = `CIL-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;\n\nreturn [{\n  json: {\n    orderId,\n    items,\n    cliente: body.cliente,\n    envio: body.envio,\n    total: items.reduce((s, i) => s + i.unit_price * i.quantity, 0),\n  },\n}];"
+      },
+      "id": "code-validar",
+      "name": "Validar y recalcular precios",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.mercadopago.com/checkout/preferences",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  items: $json.items.map(i => ({ title: i.title, quantity: i.quantity, unit_price: i.unit_price, currency_id: 'MXN' })),\n  payer: {\n    name: $json.cliente.nombre,\n    surname: $json.cliente.apellidos,\n    email: $json.cliente.email,\n    phone: { number: $json.cliente.telefono }\n  },\n  external_reference: $json.orderId,\n  back_urls: {\n    success: 'https://TU-DOMINIO.com/confirmacion',\n    pending: 'https://TU-DOMINIO.com/confirmacion',\n    failure: 'https://TU-DOMINIO.com/confirmacion'\n  },\n  auto_return: 'approved',\n  statement_descriptor: 'CILARE',\n  notification_url: 'https://n8n.srv1195259.hstgr.cloud/webhook/cilare-notificacion-mp'\n}) }}",
+        "options": {}
+      },
+      "id": "http-mp",
+      "name": "Mercado Pago: crear preferencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0],
+      "notes": "Credencial: Header Auth con Name=Authorization, Value=Bearer TU_ACCESS_TOKEN. El token NUNCA va en el frontend ni en GitHub."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ init_point: $json.init_point, order_id: $('Validar y recalcular precios').first().json.orderId }) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              { "name": "Access-Control-Allow-Origin", "value": "https://TU-DOMINIO.com" }
+            ]
+          }
+        }
+      },
+      "id": "respond",
+      "name": "Responder al sitio",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [660, 0]
+    }
+  ],
+  "connections": {
+    "Webhook Crear Orden": { "main": [[{ "node": "Validar y recalcular precios", "type": "main", "index": 0 }]] },
+    "Validar y recalcular precios": { "main": [[{ "node": "Mercado Pago: crear preferencia", "type": "main", "index": 0 }]] },
+    "Mercado Pago: crear preferencia": { "main": [[{ "node": "Responder al sitio", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}
