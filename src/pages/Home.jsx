@@ -137,13 +137,13 @@ export default function Home() {
       <section className="seccion seccion-clara" id="fundadora" style={{ paddingTop: 0 }}>
         <div className="contenedor split">
           <Reveal className="split-media">
-            <Media etiqueta="Retrato de la fundadora" alt="" />
+            <Media etiqueta="Retrato del fundador" alt="" />
           </Reveal>
           <div>
             <Reveal><p className="eyebrow">El estudio</p></Reveal>
             <Reveal delay={0.1}>
               <h2 className="display-l" style={{ margin: '20px 0 30px' }}>
-                La <span className="cursiva">fundadora</span>
+                El <span className="cursiva">fundador</span>
               </h2>
             </Reveal>
             <Reveal delay={0.2}>
